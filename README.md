@@ -136,7 +136,9 @@ kanatactl preset list       # already have configs? this suggests them
 ```
 
 Switching presets (menu or `kanatactl preset switch gaming`) validates the `.kbd` first
-and keeps the previous working config as a rollback target.
+and keeps the previous working config as a rollback target. The preset you switch to
+becomes the one KanataBar starts with after a reboot — to try one without making it
+permanent, switch to it and then run `kanatactl autostart off`.
 
 Presets are stored in `/Library/Application Support/KanataBar/config.toml`. You can also
 edit it by hand and run `kanatactl config reload` to pick up the changes (a broken edit

@@ -71,7 +71,9 @@ enum Command {
     },
     /// List input devices the daemon can see (SPEC §9).
     Devices,
-    /// Enable/disable autostart of the active preset.
+    /// Enable/disable autostart of the active preset. Switching to a preset
+    /// already makes it the autostart pick, so `off` is the useful direction:
+    /// run this preset now, come back to passthrough at boot.
     Autostart {
         /// `on` or `off`.
         state: OnOff,

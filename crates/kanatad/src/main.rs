@@ -73,7 +73,7 @@ struct RunArgs {
     #[arg(long = "extra-arg", value_name = "ARG", allow_hyphen_values = true)]
     extra_args: Vec<String>,
 
-    /// Directory for state.json; omitted → no persistence (dev mode).
+    /// Directory for state.json; omitted → the support dir (SPEC §3.2).
     #[arg(long, env = "KANATABAR_STATE")]
     state_dir: Option<PathBuf>,
 
@@ -242,6 +242,11 @@ async fn run(args: RunArgs, logbuf: LogBuffer) -> Result<()> {
 
     let health = HealthState::default();
     let mut config = args.into_config(kanata_bin, resolved_cfg);
+    // `state.json` lives in the support dir (SPEC §3.2). launchd invokes a bare
+    // `kanatad run` with no `--state-dir`, so without this default production
+    // never persisted state at all — and the orphan sweep below, which reads
+    // the persisted pid, could never fire.
+    config.state_dir.get_or_insert_with(|| support_dir.clone());
     config.tcp_port = Some(tcp_port);
     config.health = health.clone();
     // Driver preflight on in production; skippable for dev/CI (SPEC §6.5).

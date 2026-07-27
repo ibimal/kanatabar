@@ -205,6 +205,15 @@ impl ConfigManager {
     }
 
     /// Switch to a named preset (SPEC §7.2 `SwitchPreset`).
+    ///
+    /// The switch is **sticky**: on success the preset is also marked
+    /// `autostart` in `config.toml` (clearing the flag on every other preset),
+    /// so the daemon comes back to it after a reboot. Picking a preset is the
+    /// only preset gesture the tray offers, and a choice that silently reverts
+    /// to the passthrough safe config on the next boot reads as a bug, not as
+    /// a separate "autostart" concept the user never opted into. Failing to
+    /// persist does not fail the switch — kanata is already running the new
+    /// config — but it is logged.
     pub async fn switch_preset(&self, name: &str, requesting_uid: u32) -> Result<(), ConfigError> {
         let def = {
             let file = self.file.lock().await;
@@ -225,7 +234,49 @@ impl ConfigManager {
             Some(def.extra_args),
             requesting_uid,
         )
-        .await
+        .await?;
+        if let Err(err) = self.mark_autostart(name, true).await {
+            warn!(%err, preset = %name, "switched, but could not persist it as the autostart preset");
+        }
+        Ok(())
+    }
+
+    /// Set `autostart` on `name` and, when enabling, clear it on every other
+    /// preset so the startup pick (`autostart_preset`) stays unambiguous.
+    /// Persists `config.toml`. Shared by `switch_preset` and `set_autostart`.
+    async fn mark_autostart(&self, name: &str, enabled: bool) -> Result<(), ConfigError> {
+        let mut file = self.file.lock().await;
+        let before = file.presets.clone();
+        let Some(def) = file.presets.get_mut(name) else {
+            return Err(ConfigError::UnknownPreset(format!(
+                "preset `{name}` is not in config.toml"
+            )));
+        };
+        def.autostart = enabled;
+        if enabled {
+            for (other, def) in file.presets.iter_mut() {
+                if other != name {
+                    def.autostart = false;
+                }
+            }
+        }
+        // Nothing to write when the file already says this — switching to the
+        // preset that is already the autostart pick is the common case, and it
+        // should not rewrite config.toml (or wake the config watch) each time.
+        if file.presets == before {
+            return Ok(());
+        }
+        if let Err(err) = write_config_file(&self.paths.config_toml, &file) {
+            // Persisting is best-effort here (a switch does not fail on it), so
+            // put the in-memory presets back rather than letting them drift
+            // from what `config.toml` — and therefore the next boot — says.
+            file.presets = before;
+            return Err(ConfigError::Internal(format!("writing config.toml: {err}")));
+        }
+        drop(file);
+        self.events.publish(Event::PresetsChanged);
+        info!(preset = %name, enabled, "autostart updated");
+        Ok(())
     }
 
     /// Replace the preset list and persist `config.toml` (SPEC §7.2
@@ -338,31 +389,16 @@ impl ConfigManager {
     /// Enable/disable autostart of the **active** preset (SPEC §7.2
     /// `SetAutostart`); enabling clears the flag on every other preset so the
     /// startup pick (`autostart_preset`) stays unambiguous. Persists
-    /// `config.toml`; does not touch the running child.
+    /// `config.toml`; does not touch the running child. Since `switch_preset`
+    /// already marks what it switches to, the useful call here is
+    /// `enabled = false` — "run this now, but go back to passthrough at boot".
     pub async fn set_autostart(&self, enabled: bool) -> Result<(), ConfigError> {
         let Some(active) = self.active.snapshot().preset else {
             return Err(ConfigError::UnknownPreset(
                 "no active preset — switch to a preset first, then set autostart".to_string(),
             ));
         };
-        let mut file = self.file.lock().await;
-        let Some(def) = file.presets.get_mut(&active) else {
-            return Err(ConfigError::UnknownPreset(format!(
-                "active preset `{active}` is not in config.toml"
-            )));
-        };
-        def.autostart = enabled;
-        if enabled {
-            for (name, def) in file.presets.iter_mut() {
-                if name != &active {
-                    def.autostart = false;
-                }
-            }
-        }
-        write_config_file(&self.paths.config_toml, &file)
-            .map_err(|err| ConfigError::Internal(format!("writing config.toml: {err}")))?;
-        info!(preset = %active, enabled, "autostart updated");
-        Ok(())
+        self.mark_autostart(&active, enabled).await
     }
 
     /// Roll back to the last-known-good backup, or to the safe config if there

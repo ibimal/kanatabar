@@ -319,6 +319,71 @@ async fn switch_preset_applies_and_lists_active() {
     fx.handle.shutdown().await.unwrap();
 }
 
+/// Switching a preset persists it as the autostart pick, so the daemon comes
+/// back to it after a reboot instead of falling back to passthrough. Before
+/// this, a tray-only user had no way to make a selection stick: the tray sends
+/// only `SwitchPreset`, and startup reads only the `autostart` flag.
+#[tokio::test]
+async fn switch_preset_survives_a_daemon_restart() {
+    let fx = Fixture::new();
+    let main_kbd = fx.write("main.kbd", GOOD).display().to_string();
+    let game_kbd = fx.write("game.kbd", GOOD).display().to_string();
+    fx.handle.send(Command::Start).await.unwrap();
+    fx.wait_state(S::Running).await;
+
+    fx.manager
+        .add_preset("main", &main_kbd, false)
+        .await
+        .expect("add main");
+    fx.manager
+        .add_preset("gaming", &game_kbd, false)
+        .await
+        .expect("add gaming");
+
+    fx.manager
+        .switch_preset("gaming", fx.uid)
+        .await
+        .expect("switch");
+    fx.wait_state(S::Running).await;
+
+    // What the next boot reads: config.toml on disk, not in-memory state.
+    let on_disk = kanatad::configmgr::load_config_file(&fx.dir.path().join("config.toml"))
+        .expect("config.toml parses");
+    assert_eq!(
+        on_disk.autostart_preset().map(|(name, _)| name),
+        Some("gaming"),
+        "the switched-to preset is what the daemon would start with"
+    );
+
+    // Switching again moves the flag rather than leaving two autostarts.
+    fx.manager
+        .switch_preset("main", fx.uid)
+        .await
+        .expect("switch back");
+    let on_disk = kanatad::configmgr::load_config_file(&fx.dir.path().join("config.toml"))
+        .expect("config.toml parses");
+    assert_eq!(
+        on_disk.autostart_preset().map(|(name, _)| name),
+        Some("main")
+    );
+    assert_eq!(
+        on_disk.presets.values().filter(|d| d.autostart).count(),
+        1,
+        "exactly one autostart preset"
+    );
+
+    // `autostart off` still opts out: run it now, passthrough at boot.
+    fx.manager
+        .set_autostart(false)
+        .await
+        .expect("autostart off");
+    let on_disk = kanatad::configmgr::load_config_file(&fx.dir.path().join("config.toml"))
+        .expect("config.toml parses");
+    assert!(on_disk.autostart_preset().is_none());
+
+    fx.handle.shutdown().await.unwrap();
+}
+
 /// `preset add` upserts into config.toml and `preset remove` deletes — the CLI
 /// path that replaces hand-editing (v0.1.1). Add requires the .kbd to exist.
 #[tokio::test]

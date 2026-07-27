@@ -7,8 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-07-27
+
+Preset persistence fix, from a user report: a preset picked in the menu bar
+worked immediately but was forgotten on reboot.
+
 ### Fixed
 
+- Preset selection did not survive a reboot. The daemon picks its startup
+  preset from the `autostart` flag in `config.toml`, but the tray's only preset
+  gesture is `SwitchPreset`, which never wrote that flag — and no tray UI set
+  it, so a tray-only user came back to the passthrough safe config on every
+  boot. `SwitchPreset` now marks the preset it switches to as the autostart
+  pick (clearing the flag elsewhere); `kanatactl autostart off` is the explicit
+  opt-out.
+- `state.json` was never written under launchd: `--state-dir` has no default,
+  and the launchd job runs a bare `kanatad run`, so persistence silently
+  no-op'd in production. It now defaults to the support dir. This also revives
+  the §6.1b orphan sweep, which reads the persisted pid to kill a kanata left
+  behind by a `kill -9`'d daemon and was therefore dead code on installed
+  systems.
 - Homebrew cask: after a manual `sudo kanatactl uninstall`, every
   `brew upgrade`/`install`/`uninstall` failed with "uninstall script
   /usr/local/bin/kanatactl does not exist". The cask's uninstall now runs via
@@ -173,7 +191,8 @@ Initial public release. Hardware-verified end-to-end on macOS 26.5 with kanata 1
 - Clean uninstall: removes every installed path and launchd job, leaves shared
   directories and Karabiner files untouched (audited).
 
-[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.1
 [1.0.0]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.0
 [0.2.1]: https://github.com/ibimal/kanatabar/releases/tag/v0.2.1
 [0.2.0]: https://github.com/ibimal/kanatabar/releases/tag/v0.2.0

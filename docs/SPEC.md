@@ -279,6 +279,12 @@ computation, IPC (de)serialization, and config validation rule is unit-testable 
 - Supervisor TOML (§3.2 path), root-owned; presets name → `.kbd` path (+ optional kanata bin,
   extra args, autostart). Users edit preset `.kbd` files wherever they like; the supervisor
   config itself is modified only via IPC (`SetPresetList`) or sudo.
+- **Preset selection is sticky:** a successful `SwitchPreset` also marks that preset
+  `autostart = true` in the supervisor TOML (clearing the flag on every other preset), so the
+  next daemon start comes back to it. Picking a preset in the tray is the *only* preset gesture
+  the menu offers; a choice that silently reverts to passthrough on reboot reads as a bug.
+  `SetAutostart{false}` remains the explicit opt-out ("run this now, passthrough at boot").
+  Failing to persist never fails the switch — the child is already running the new config.
 - **Validate before apply [HARD]:** `kanata --cfg <path> --check` must pass or the switch is
   refused with the parse errors returned over IPC. A bad config can never take the keyboard down.
 - **Path safety [HARD]** (root daemon reading user-supplied paths): canonicalize; must be a
