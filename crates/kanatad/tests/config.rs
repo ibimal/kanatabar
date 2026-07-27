@@ -103,14 +103,10 @@ impl Fixture {
         self.handle.snapshot().kanata_pid.expect("running pid")
     }
 
-    /// Apply a config and wait for the resulting restart to fully settle to a
-    /// new running pid (apply sends `Restart`: Running→Starting→Running).
-    async fn apply_settled(&self, path: &std::path::Path) -> u32 {
-        let before = self.handle.snapshot().kanata_pid;
-        self.manager
-            .apply_path(path, self.uid)
-            .await
-            .expect("apply");
+    /// Wait for a restart to settle on a running pid that differs from
+    /// `before` (a restart runs Running→Starting→Running, so sampling too
+    /// early reads the *old* pid, or `None` mid-spawn).
+    async fn wait_new_running_pid(&self, before: Option<u32>) -> u32 {
         for _ in 0..400 {
             let snap = self.handle.snapshot();
             if snap.state == S::Running {
@@ -122,7 +118,17 @@ impl Fixture {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("apply never settled to a new running pid");
+        panic!("never settled to a new running pid");
+    }
+
+    /// Apply a config and wait for the resulting restart to fully settle.
+    async fn apply_settled(&self, path: &std::path::Path) -> u32 {
+        let before = self.handle.snapshot().kanata_pid;
+        self.manager
+            .apply_path(path, self.uid)
+            .await
+            .expect("apply");
+        self.wait_new_running_pid(before).await
     }
 }
 
@@ -332,11 +338,11 @@ async fn switch_preset_survives_a_daemon_restart() {
     fx.wait_state(S::Running).await;
 
     fx.manager
-        .add_preset("main", &main_kbd, false)
+        .add_preset("main", &main_kbd, false, fx.uid)
         .await
         .expect("add main");
     fx.manager
-        .add_preset("gaming", &game_kbd, false)
+        .add_preset("gaming", &game_kbd, false, fx.uid)
         .await
         .expect("add gaming");
 
@@ -384,6 +390,93 @@ async fn switch_preset_survives_a_daemon_restart() {
     fx.handle.shutdown().await.unwrap();
 }
 
+/// Adding the *first* preset while idle in passthrough applies it, so the
+/// Setup Assistant's "add it as a preset to start remapping" command actually
+/// starts remapping. A daemon already running the user's choice is left alone.
+#[tokio::test]
+async fn first_preset_added_in_passthrough_goes_live() {
+    let fx = Fixture::new();
+    let main_kbd = fx.write("main.kbd", GOOD).display().to_string();
+    let game_kbd = fx.write("game.kbd", GOOD).display().to_string();
+    fx.handle.send(Command::Start).await.unwrap();
+    fx.wait_state(S::Running).await;
+
+    // Land in passthrough — the state a fresh install sits in.
+    assert_eq!(
+        fx.manager.rollback(fx.uid).await.expect("rollback"),
+        Rollback::SafeConfig
+    );
+    fx.wait_state(S::Running).await;
+    assert!(fx.manager.active_is_passthrough());
+    assert_eq!(fx.manager.active_preset(), None);
+
+    // Adding the first preset applies it rather than just registering it…
+    fx.manager
+        .add_preset("main", &main_kbd, false, fx.uid)
+        .await
+        .expect("add main");
+    fx.wait_state(S::Running).await;
+    assert_eq!(fx.manager.active_preset().as_deref(), Some("main"));
+    assert!(!fx.manager.active_is_passthrough(), "no longer passthrough");
+    // …and it went through switch_preset, so it is sticky for the next boot.
+    let on_disk = kanatad::configmgr::load_config_file(&fx.dir.path().join("config.toml"))
+        .expect("config.toml parses");
+    assert_eq!(
+        on_disk.autostart_preset().map(|(name, _)| name),
+        Some("main")
+    );
+
+    // Adding a *second* preset must not yank the running one out from under
+    // the user — it only registers.
+    fx.manager
+        .add_preset("gaming", &game_kbd, false, fx.uid)
+        .await
+        .expect("add gaming");
+    assert_eq!(
+        fx.manager.active_preset().as_deref(),
+        Some("main"),
+        "adding a second preset never switches"
+    );
+
+    fx.handle.shutdown().await.unwrap();
+}
+
+/// When the auto-applied first preset points at a `.kbd` that fails
+/// `kanata --check`, the preset stays registered (it is already in
+/// config.toml) and the error says so — otherwise the user re-runs an add
+/// that in fact worked. The running child is untouched (SPEC §6.4 [HARD]).
+#[tokio::test]
+async fn first_preset_that_fails_check_is_kept_but_reported() {
+    let fx = Fixture::new();
+    let bad_kbd = fx.write("bad.kbd", BROKEN).display().to_string();
+    fx.handle.send(Command::Start).await.unwrap();
+    let seed_pid = fx.wait_running_pid().await;
+    fx.manager.rollback(fx.uid).await.expect("rollback");
+    // The rollback restarts the child; sample the pid only once that has
+    // settled, or we race it and read the seed child (or a `None` mid-spawn).
+    let pid_before = fx.wait_new_running_pid(Some(seed_pid)).await;
+
+    let err = fx
+        .manager
+        .add_preset("broken", &bad_kbd, false, fx.uid)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ConfigError::ConfigInvalid(_)), "got {err:?}");
+    assert!(
+        err.to_string().contains("was added"),
+        "the message must say the preset is registered: {err}"
+    );
+
+    // Registered despite the failed apply, and still passthrough on the old pid.
+    let listed = fx.manager.list_presets().await;
+    assert!(listed.iter().any(|p| p.name == "broken"), "still listed");
+    assert!(fx.manager.active_is_passthrough());
+    assert_eq!(fx.handle.snapshot().kanata_pid, Some(pid_before));
+    assert_eq!(fx.handle.snapshot().state, S::Running);
+
+    fx.handle.shutdown().await.unwrap();
+}
+
 /// `preset add` upserts into config.toml and `preset remove` deletes — the CLI
 /// path that replaces hand-editing (v0.1.1). Add requires the .kbd to exist.
 #[tokio::test]
@@ -395,14 +488,14 @@ async fn add_and_remove_preset_persist_and_validate() {
     // Add is refused when the .kbd doesn't exist (no silent dangling preset).
     let err = fx
         .manager
-        .add_preset("gaming", "/no/such.kbd", false)
+        .add_preset("gaming", "/no/such.kbd", false, fx.uid)
         .await
         .unwrap_err();
     assert!(matches!(err, ConfigError::PathRejected(_)), "got {err:?}");
 
     // A real path adds it, and it shows up in the list.
     fx.manager
-        .add_preset("gaming", &kbd, true)
+        .add_preset("gaming", &kbd, true, fx.uid)
         .await
         .expect("add");
     let listed = fx.manager.list_presets().await;
@@ -488,7 +581,10 @@ async fn preset_mutations_publish_presets_changed() {
     let mut rx = fx.events.subscribe();
     let kbd = fx.write("m.kbd", GOOD).display().to_string();
 
-    fx.manager.add_preset("m", &kbd, false).await.expect("add");
+    fx.manager
+        .add_preset("m", &kbd, false, fx.uid)
+        .await
+        .expect("add");
     assert!(
         matches!(rx.try_recv(), Ok(Event::PresetsChanged)),
         "add_preset must publish PresetsChanged"

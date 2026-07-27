@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `kanatactl preset add` now applies the preset when KanataBar is idle in
+  passthrough, instead of only registering it. The Setup Assistant offers that
+  command under "add it as a preset to start remapping", but nothing started
+  remapping until you also found the tray's preset menu. Adding a preset while
+  another is already running is unchanged — it only persists. A first preset
+  whose `.kbd` fails `kanata --check` stays registered and the error says so.
+
 ## [1.0.1] - 2026-07-27
 
 Preset persistence fix, from a user report: a preset picked in the menu bar

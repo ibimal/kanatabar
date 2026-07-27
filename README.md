@@ -130,10 +130,14 @@ but remaps nothing. The Setup Assistant finds an existing `~/.config/kanata` con
 offers the exact command to turn it into a preset; or add one yourself — no file editing:
 
 ```sh
-kanatactl preset add main ~/.config/kanata/main.kbd --autostart
+kanatactl preset add main ~/.config/kanata/main.kbd
 kanatactl preset add gaming ~/.config/kanata/gaming.kbd
 kanatactl preset list       # already have configs? this suggests them
 ```
+
+The first one goes live immediately — while KanataBar is in passthrough, adding a preset
+also applies it, so remapping starts right there. Later additions only register the
+preset; switch to one when you want it.
 
 Switching presets (menu or `kanatactl preset switch gaming`) validates the `.kbd` first
 and keeps the previous working config as a rollback target. The preset you switch to

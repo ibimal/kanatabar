@@ -279,6 +279,12 @@ computation, IPC (de)serialization, and config validation rule is unit-testable 
 - Supervisor TOML (§3.2 path), root-owned; presets name → `.kbd` path (+ optional kanata bin,
   extra args, autostart). Users edit preset `.kbd` files wherever they like; the supervisor
   config itself is modified only via IPC (`SetPresetList`) or sudo.
+- **The first preset applies itself:** `AddPreset` on a daemon idle in passthrough (no
+  active preset *and* running the built-in safe config) also applies the preset it just
+  registered, via the same validated switch. The Setup Assistant's completion panel hands a
+  new user a `preset add` command under the words "start remapping"; registering without
+  applying made that false and left the tray's preset menu to be discovered. A daemon
+  already running a config the user chose is never disturbed — later adds only persist.
 - **Preset selection is sticky:** a successful `SwitchPreset` also marks that preset
   `autostart = true` in the supervisor TOML (clearing the flag on every other preset), so the
   next daemon start comes back to it. Picking a preset in the tray is the *only* preset gesture

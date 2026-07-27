@@ -370,7 +370,11 @@ async fn handle_request(
             name,
             config,
             autostart,
-        } => match conn.configmgr.add_preset(&name, &config, autostart).await {
+        } => match conn
+            .configmgr
+            .add_preset(&name, &config, autostart, conn.peer_uid)
+            .await
+        {
             Ok(()) => Response::ack(id),
             Err(err) => config_error(id, &err),
         },

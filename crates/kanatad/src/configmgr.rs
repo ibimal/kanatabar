@@ -298,13 +298,24 @@ impl ConfigManager {
     /// other preset and this one's advanced fields (`kanata_bin`,
     /// `extra_args`) on update. The `.kbd` must exist — a preset pointing at
     /// nothing is a silent trap, exactly the class of bug this batch removes.
-    /// Persists `config.toml`; does not touch the running child (switch to it
-    /// to apply). Upsert semantics.
+    /// Persists `config.toml`. Upsert semantics.
+    ///
+    /// **Activates the preset when the daemon is idle in passthrough** — no
+    /// active preset and running the built-in safe config. That is the
+    /// first-preset case the Setup Assistant walks a new user through, whose
+    /// panel promises the command will "start remapping"; registering the
+    /// preset without applying it made that promise false, and left the user
+    /// to discover the tray's preset menu on their own. A daemon already
+    /// running *something* the user chose is never disturbed: adding a second
+    /// preset, or updating one while a `config apply` is live, only writes
+    /// `config.toml` as before. Activation goes through [`Self::switch_preset`],
+    /// so validate-before-apply holds and the new preset becomes sticky.
     pub async fn add_preset(
         &self,
         name: &str,
         config: &str,
         autostart: bool,
+        requesting_uid: u32,
     ) -> Result<(), ConfigError> {
         if name.trim().is_empty() {
             return Err(ConfigError::Internal("preset name is empty".to_string()));
@@ -339,6 +350,22 @@ impl ConfigManager {
         drop(file);
         self.events.publish(Event::PresetsChanged);
         info!(preset = %name, config, autostart, "preset added");
+
+        // Idle in passthrough → make the preset the user just added the live
+        // one. Checked after the write so the preset is registered either way.
+        if self.active.snapshot().preset.is_none() && self.active_is_passthrough() {
+            info!(preset = %name, "no preset active — applying the newly added one");
+            self.switch_preset(name, requesting_uid)
+                .await
+                .map_err(|err| {
+                    // The preset *is* in config.toml; only applying it failed
+                    // (almost always: the .kbd doesn't pass `kanata --check`).
+                    // Say both, or the user re-runs an add that already worked.
+                    ConfigError::ConfigInvalid(format!(
+                        "preset `{name}` was added, but applying it failed: {err}"
+                    ))
+                })?;
+        }
         Ok(())
     }
 
