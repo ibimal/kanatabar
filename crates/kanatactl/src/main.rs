@@ -163,6 +163,11 @@ struct InstallArgs {
     /// Skip `launchctl bootstrap`/`bootout`; for tests only.
     #[arg(long, hide = true)]
     skip_launchctl: bool,
+    /// Uninstall only: also delete your presets, backups and logs
+    /// (`/Library/Application Support/KanataBar`, `/Library/Logs/KanataBar`).
+    /// Without it they are kept, so `brew upgrade` cannot eat your config.
+    #[arg(long)]
+    purge: bool,
 }
 
 impl InstallArgs {
@@ -176,6 +181,7 @@ impl InstallArgs {
         let mut config = InstallConfig {
             component,
             skip_launchctl: self.skip_launchctl,
+            purge: self.purge,
             ..InstallConfig::default()
         };
         if let Some(prefix) = self.prefix {
@@ -502,6 +508,13 @@ fn run_uninstall(args: InstallArgs) -> u8 {
         Ok(report) => {
             for path in &report.removed {
                 println!("removed {}", path.display());
+            }
+            if !report.kept.is_empty() {
+                println!();
+                for path in &report.kept {
+                    println!("kept    {}", path.display());
+                }
+                println!("Run `kanatactl uninstall --purge` to remove these too.");
             }
             EXIT_OK
         }

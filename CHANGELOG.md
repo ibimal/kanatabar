@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-07-27
+
+**`brew upgrade` no longer deletes your presets.** If you upgraded to 1.0.1 or
+1.0.2 and found KanataBar back in passthrough with an empty preset list, this
+is why — and this release stops it.
+
+### Fixed
+
+- Every `brew upgrade` wiped `/Library/Application Support/KanataBar`
+  (`config.toml` with all your presets, `backups/`, `state.json`) and
+  `/Library/Logs/KanataBar`. Homebrew runs a cask's uninstall stanza before
+  laying down the new version, and ours called `kanatactl uninstall`, which
+  removed both directories. `kanatactl uninstall` now keeps them and prints
+  what it kept.
+- `kanatactl uninstall --purge` is the full removal, and the cask gained a
+  `zap` stanza, so `brew uninstall --zap --cask kanatabar` still leaves
+  nothing behind. Plain `brew uninstall` now also leaves your presets, which
+  is Homebrew's normal uninstall/zap split.
+
+Note: the upgrade *to* 1.0.3 still runs the old destructive uninstall — the
+`kanatactl` on disk at that moment is the old one. Back up `config.toml`
+before upgrading; from 1.0.3 onward it is safe.
+
 ## [1.0.2] - 2026-07-27
 
 Follow-on to 1.0.1: the setup path now finishes the job it describes.
@@ -204,7 +227,8 @@ Initial public release. Hardware-verified end-to-end on macOS 26.5 with kanata 1
 - Clean uninstall: removes every installed path and launchd job, leaves shared
   directories and Karabiner files untouched (audited).
 
-[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.3
 [1.0.2]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.2
 [1.0.1]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.1
 [1.0.0]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.0

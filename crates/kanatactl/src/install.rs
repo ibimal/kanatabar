@@ -89,6 +89,13 @@ pub struct InstallConfig {
     /// launchd can actually load. Production always runs it.
     pub skip_launchctl: bool,
     pub component: Component,
+    /// Also delete the user's data — the support dir (`config.toml` presets,
+    /// `backups/`, `state.json`) and the logs. Off by default: `brew upgrade`
+    /// runs the cask's uninstall stanza before installing the new version, so
+    /// a destructive default silently ate every preset on every upgrade.
+    /// Homebrew's model is that `uninstall` removes the software and `zap`
+    /// removes user data, so the cask's zap stanza passes this.
+    pub purge: bool,
 }
 
 impl Default for InstallConfig {
@@ -97,6 +104,7 @@ impl Default for InstallConfig {
             prefix: PathBuf::from("/"),
             skip_launchctl: false,
             component: Component::Both,
+            purge: false,
         }
     }
 }
@@ -141,6 +149,9 @@ pub struct InstallReport {
 #[derive(Debug, Default)]
 pub struct UninstallReport {
     pub removed: Vec<PathBuf>,
+    /// User data left in place because `--purge` was not given, so the CLI can
+    /// say what survived and how to remove it.
+    pub kept: Vec<PathBuf>,
 }
 
 struct Paths {
@@ -329,8 +340,14 @@ pub fn install(cfg: &InstallConfig) -> Result<InstallReport> {
 }
 
 /// Uninstall the requested component(s): boot the launchd job(s) out and
-/// remove every path `install` could have created — leave nothing behind
-/// (SPEC §10, §16).
+/// remove every path `install` created.
+///
+/// User data — the support dir and the logs — is **kept unless
+/// `cfg.purge`** (SPEC §16). `brew upgrade` runs the cask's uninstall stanza
+/// before laying down the new pkg, so removing the support dir here deleted
+/// every preset on every upgrade; the user then found KanataBar in
+/// passthrough and had to re-add them. `--purge` (the cask's `zap` stanza,
+/// and the leave-nothing-behind audit) still removes everything.
 pub fn uninstall(cfg: &InstallConfig) -> Result<UninstallReport> {
     check_privilege(cfg)?;
     let paths = Paths::new(&cfg.prefix);
@@ -353,8 +370,17 @@ pub fn uninstall(cfg: &InstallConfig) -> Result<UninstallReport> {
         remove_path(&paths.daemon_bin, &mut report)?;
         remove_path(&paths.ctl_bin, &mut report)?;
         remove_path(&paths.socket, &mut report)?;
-        remove_path(&paths.support_dir, &mut report)?;
-        remove_path(&paths.logs_dir, &mut report)?;
+        if cfg.purge {
+            remove_path(&paths.support_dir, &mut report)?;
+            remove_path(&paths.logs_dir, &mut report)?;
+        } else {
+            report.kept.extend(
+                [&paths.support_dir, &paths.logs_dir]
+                    .into_iter()
+                    .filter(|path| path.exists())
+                    .cloned(),
+            );
+        }
         // Completion scripts ride with the CLI binary; their (shared) parent
         // dirs are left alone, like usr/local/bin.
         for (_, path) in completion_files(&cfg.prefix) {
@@ -667,6 +693,7 @@ mod tests {
             prefix: dir.path().to_path_buf(),
             skip_launchctl: true,
             component: Component::Both,
+            ..InstallConfig::default()
         };
         install_binary(&bin, &bin, &cfg).expect("self-copy must not fail");
         assert_eq!(fs::read(&bin).unwrap(), b"#!/bin/sh\n", "content survives");
@@ -681,6 +708,7 @@ mod tests {
             prefix: dir.path().to_path_buf(),
             skip_launchctl: true,
             component: Component::Daemon,
+            ..InstallConfig::default()
         };
         let mut cmd = clap::Command::new("kanatactl")
             .subcommand(clap::Command::new("status"))

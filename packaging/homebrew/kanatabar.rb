@@ -17,6 +17,11 @@ cask "kanatabar" do
   # already ran `sudo kanatactl uninstall` by hand, the binary is gone and a
   # direct reference would make every brew upgrade/reinstall/uninstall fail
   # with "uninstall script does not exist".
+  #
+  # `brew upgrade` runs this stanza before laying down the new pkg, so it must
+  # not touch user data: plain `kanatactl uninstall` keeps the support dir
+  # (presets, backups, state) and the logs. `zap` below is the destructive one,
+  # which is exactly Homebrew's uninstall/zap split.
   uninstall script:  {
               executable: "/bin/sh",
               args:       [
@@ -26,6 +31,16 @@ cask "kanatabar" do
               sudo:       true,
             },
             pkgutil: "io.github.ibimal.kanatabar"
+
+  # `brew uninstall --zap --cask kanatabar` → remove the presets and logs too.
+  # Listed as paths rather than another `kanatactl uninstall --purge` call:
+  # zap runs *after* the uninstall stanza, which has already removed
+  # /usr/local/bin/kanatactl, so a script would always no-op. `delete:` (not
+  # `trash:`) because both are root-owned directories under /Library.
+  zap delete: [
+        "/Library/Application Support/KanataBar",
+        "/Library/Logs/KanataBar",
+      ]
 
   caveats <<~EOS
     KanataBar requires kanata and the Karabiner-DriverKit-VirtualHIDDevice

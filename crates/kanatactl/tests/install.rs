@@ -1,9 +1,10 @@
 //! Gate-6 install/uninstall audit (SPEC §19): the real `kanatactl` binary
 //! installing/uninstalling into a temp-dir prefix, with `launchctl` skipped
 //! (no real launchd to bootstrap a fake-prefix plist into). Exercises the
-//! exact file list `install` creates and confirms `uninstall` removes every
-//! one of them — "uninstall leaves nothing behind" (SPEC §10, §16) — without
-//! root and without touching the real system (SPEC §17).
+//! exact file list `install` creates and confirms `uninstall --purge` removes
+//! every one of them — "uninstall leaves nothing behind" (SPEC §10, §16) —
+//! without root and without touching the real system (SPEC §17). The plain
+//! `uninstall` keeps user data, because `brew upgrade` runs that same stanza.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -128,11 +129,16 @@ fn install_creates_exactly_the_expected_files() {
         .mode();
     assert_eq!(mode & 0o777, 0o755, "daemon binary must be 0755");
 
-    // Uninstall must remove every file install created, though the (shared,
-    // never-recursively-deleted) usr/local/bin and Library/LaunchDaemons
-    // directories themselves are left in place, empty.
+    // A full uninstall must remove every file install created, though the
+    // (shared, never-recursively-deleted) usr/local/bin and
+    // Library/LaunchDaemons directories themselves are left in place, empty.
+    // `--purge` is what `brew uninstall --zap` and a manual full uninstall
+    // use; the plain form deliberately keeps user data (see
+    // `uninstall_keeps_user_data_unless_purged`) so `brew upgrade`, which runs
+    // the same stanza, cannot eat presets.
     let output = run(&[
         "uninstall",
+        "--purge",
         "--skip-launchctl",
         "--prefix",
         prefix.path().to_str().unwrap(),
@@ -380,16 +386,52 @@ fn postinstall_style_self_install_keeps_the_binaries() {
 fn uninstall_removes_preexisting_config_and_state() {
     require_workspace_built();
     let prefix = tempfile::tempdir().expect("tempdir");
-    let support_dir = prefix.path().join("Library/Application Support/KanataBar");
-    fs::create_dir_all(&support_dir).unwrap();
-    fs::write(support_dir.join("config.toml"), "# fake").unwrap();
-    fs::write(support_dir.join("state.json"), "{}").unwrap();
-    fs::create_dir_all(support_dir.join("backups")).unwrap();
-    fs::write(support_dir.join("backups/last.kbd"), "(defcfg)").unwrap();
+    let support_dir = seed_user_data(prefix.path());
 
     let socket_dir = prefix.path().join("var/run");
     fs::create_dir_all(&socket_dir).unwrap();
     fs::write(socket_dir.join("kanatabar.sock"), "").unwrap();
+
+    let output = run(&[
+        "uninstall",
+        "--purge",
+        "--daemon-only",
+        "--skip-launchctl",
+        "--prefix",
+        prefix.path().to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "uninstall failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!support_dir.exists(), "config/state must be removed");
+    assert!(
+        !prefix.path().join("Library/Logs/KanataBar").exists(),
+        "logs must be removed"
+    );
+    assert!(!socket_dir.join("kanatabar.sock").exists());
+}
+
+/// Without `--purge`, an uninstall keeps the user's presets, backups and logs.
+/// `brew upgrade` runs the cask's uninstall stanza before installing the new
+/// version, so a destructive default silently deleted every preset on every
+/// upgrade — the user found KanataBar in passthrough and re-added them by hand.
+#[test]
+fn uninstall_keeps_user_data_unless_purged() {
+    require_workspace_built();
+    let prefix = tempfile::tempdir().expect("tempdir");
+
+    // Install, then uninstall the way `brew upgrade` does: no --purge.
+    let output = run(&[
+        "install",
+        "--daemon-only",
+        "--skip-launchctl",
+        "--prefix",
+        prefix.path().to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "install failed");
+    let support_dir = seed_user_data(prefix.path());
 
     let output = run(&[
         "uninstall",
@@ -403,8 +445,47 @@ fn uninstall_removes_preexisting_config_and_state() {
         "uninstall failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!support_dir.exists(), "config/state must be removed");
-    assert!(!socket_dir.join("kanatabar.sock").exists());
+
+    // The presets survive an upgrade…
+    assert_eq!(
+        fs::read_to_string(support_dir.join("config.toml")).unwrap(),
+        "# fake",
+        "config.toml must survive an upgrade"
+    );
+    assert!(
+        support_dir.join("backups/last.kbd").exists(),
+        "backups kept"
+    );
+    assert!(
+        prefix.path().join("Library/Logs/KanataBar").exists(),
+        "logs kept"
+    );
+    // …and the CLI says what it kept, so it is not a silent leftover.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("kept"), "must report kept paths: {stdout}");
+    assert!(stdout.contains("--purge"), "must name the escape hatch");
+
+    // Everything that is *software* is still gone.
+    assert!(!prefix.path().join("usr/local/bin/kanatad").exists());
+    assert!(!prefix.path().join("usr/local/bin/kanatactl").exists());
+    assert!(!prefix
+        .path()
+        .join("Library/LaunchDaemons/io.github.ibimal.kanatabar.daemon.plist")
+        .exists());
+}
+
+/// Presets, a last-known-good backup, persisted state and a log, as a live
+/// install would have left them.
+fn seed_user_data(prefix: &std::path::Path) -> PathBuf {
+    let support_dir = prefix.join("Library/Application Support/KanataBar");
+    fs::create_dir_all(support_dir.join("backups")).unwrap();
+    fs::write(support_dir.join("config.toml"), "# fake").unwrap();
+    fs::write(support_dir.join("state.json"), "{}").unwrap();
+    fs::write(support_dir.join("backups/last.kbd"), "(defcfg)").unwrap();
+    let logs_dir = prefix.join("Library/Logs/KanataBar");
+    fs::create_dir_all(&logs_dir).unwrap();
+    fs::write(logs_dir.join("kanatad.err.log"), "log line\n").unwrap();
+    support_dir
 }
 
 #[test]

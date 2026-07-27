@@ -3,6 +3,9 @@
 # with a ✅ present / ❌ absent marker. Run it before install, after install,
 # and after uninstall on real hardware (Phase 6 [HW]: the diff across those
 # three runs *is* the uninstall audit — "leaves nothing behind", SPEC §16).
+# Use `sudo kanatactl uninstall --purge` for that third run: a plain uninstall
+# deliberately keeps the support dir and logs, because `brew upgrade` runs the
+# cask's uninstall stanza and must not delete the user's presets.
 set -euo pipefail
 
 # The user the LaunchAgent installs for: prefer SUDO_USER (the documented

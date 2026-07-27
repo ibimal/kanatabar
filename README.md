@@ -68,11 +68,15 @@ within seconds — and once both permissions are granted, the daemon starts kana
 itself (no restarts, no commands). Or do it headless with `kanatactl doctor`, which
 prints a fix hint for every failing check.
 
-Uninstalling removes everything the installer created and nothing else:
+Uninstalling removes everything the installer created and nothing else. Your presets,
+backups and logs are kept, so an upgrade never loses them:
 
 ```sh
 sudo kanatactl uninstall
 ```
+
+To remove those too — `/Library/Application Support/KanataBar` and `/Library/Logs/KanataBar`
+— add `--purge`, or uninstall through Homebrew with `brew uninstall --zap --cask kanatabar`.
 
 ## Usage
 

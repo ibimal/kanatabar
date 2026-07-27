@@ -470,8 +470,13 @@ Daemon plist (template; agent analogous in `gui/<uid>` domain):
 
 - `kanatactl install` (root): copy binaries, write plists from templates, create dirs with the
   §3.2 ownership/modes, `launchctl bootstrap system …`, bootstrap agent into `gui/<uid>`.
-- `kanatactl uninstall`: `bootout` both, remove binaries/plists/socket/state/logs/app — leave
-  **nothing** behind (checklist-tested).
+- `kanatactl uninstall`: `bootout` both, remove binaries/plists/socket/app. **Keeps user data**
+  — the support dir (presets, backups, `state.json`) and the logs — because `brew upgrade` runs
+  the cask's uninstall stanza before laying down the new pkg (§13), and a destructive default
+  deleted every preset on every upgrade. Prints what it kept.
+- `kanatactl uninstall --purge`: the above **plus** the support dir and logs — leave **nothing**
+  behind (checklist-tested). This is the form the cask's `zap` stanza and the §16 clean-uninstall
+  audit use; the leave-nothing-behind guarantee is unchanged, it just has a name now.
 - `AssociatedBundleIdentifiers` makes macOS 13+ attribute the background items to KanataBar in
   System Settings → Login Items. [VERIFY key behavior on target macOS]
 - The Karabiner **driver/extension** is not ours to manage; the **VHID daemon** is managed per
