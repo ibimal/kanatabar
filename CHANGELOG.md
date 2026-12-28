@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
+**KanataBar now detects when your Karabiner driver does not work with your
+kanata.** If remapping stopped after you upgraded to kanata 1.13, install
+driver v8.0.0 and restart your Mac. kanata's own 1.13.0 release notes name
+v6.2.0, which does not work with it.
+
+### Added
+
+- `kanatactl doctor` and the Setup Assistant now detect a Karabiner driver that
+  does not work with the installed kanata, and doctor names the driver version
+  to install. kanata 1.13 needs driver v8.0.0; kanata 1.10 to 1.12 use v6.2.0.
+- The compatibility table is generated from kanata's and the driver's own
+  sources. When it does not list your versions, `kanatactl doctor` downloads the
+  newest table; `--offline` disables that.
+
+### Fixed
+
+- `doctor` and `status --json` kept showing the old kanata version after
+  `brew upgrade kanata`. The version is now read each time kanata starts.
+- The Degraded message for an unreachable virtual keyboard no longer sends you
+  to kanata's release notes. It points to `kanatactl doctor`, and says when to
+  restart your Mac instead.
+
+### Security
+
+- Updated `tokio`, `serde_json`, `url`, `cookie` and `pin-project-lite` to clear
+  six published advisories and a yanked version. The two `serde_json` `RawValue`
+  advisories did not affect KanataBar, which does not enable that feature. A
+  seventh advisory, in `tao`, affects only Linux and BSD and is recorded as an
+  exception.
+
 ## [1.0.3] - 2026-07-27
 
 **`brew upgrade` no longer deletes your presets.** If you upgraded to 1.0.1 or
