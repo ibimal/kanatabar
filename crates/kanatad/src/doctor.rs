@@ -12,8 +12,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use kanatabar_core::compat::{self, Table};
 use kanatabar_core::doctor::checks;
 use kanatabar_core::ipc::DoctorCheck;
+use kanatabar_core::kanata::{parse_version, Version};
 use kanatabar_core::state::SupervisorState;
 
 use crate::configmgr::ConfigManager;
@@ -57,7 +59,7 @@ pub async fn run(
     vec![
         daemon_check(started),
         kanata_binary_check(configmgr, health, peer_uid),
-        driver_present_check(driver_probe.is_some()),
+        driver_present_check(driver_probe.is_some(), health),
         driver,
         driver_version_check(driver_probe.is_some(), health).await,
         vhid,
@@ -94,10 +96,9 @@ async fn config_file_check(configmgr: &ConfigManager) -> DoctorCheck {
     }
 }
 
-/// SPEC §2/§6.5a: each kanata release pins a supported driver version —
-/// "install the latest" can be wrong. Fails only on a *known* mismatch;
-/// unknown couplings and skipped preflights report ok with detail (honest
-/// oracle, [VERIFY] per release).
+/// SPEC §2/§6.5a: kanata and the driver must speak the same client protocol.
+/// Fails only on a *known* mismatch; versions outside the table and skipped
+/// preflights report ok with detail.
 async fn driver_version_check(probe_enabled: bool, health: &HealthState) -> DoctorCheck {
     if !probe_enabled {
         return ok(
@@ -105,41 +106,15 @@ async fn driver_version_check(probe_enabled: bool, health: &HealthState) -> Doct
             "skipped (driver preflight disabled via --skip-driver-check)",
         );
     }
-    let Some(output) = crate::health::driver::systemextensions_output().await else {
-        return ok(checks::DRIVER_VERSION, "systemextensionsctl unavailable");
-    };
-    let Some(driver) = kanatabar_core::driver::parse_driver_version(&output) else {
-        return ok(
-            checks::DRIVER_VERSION,
-            "driver not listed; see the `karabiner driver` check",
-        );
-    };
-    let kanata = health
-        .snapshot()
-        .kanata_version
-        .and_then(|v| kanatabar_core::kanata::parse_version(&v));
-    match kanata.and_then(kanatabar_core::driver::supported_driver_major) {
-        Some(expected) if driver.major != expected => fail(
-            checks::DRIVER_VERSION,
-            format!("driver extension v{driver} installed, but this kanata supports v{expected}.x"),
-            format!(
-                "install the Karabiner-DriverKit-VirtualHIDDevice release \
-                 named in your kanata release notes (its extension is v{expected}.x; \
-                 newest is not always right)"
-            ),
-        ),
-        Some(expected) => ok(
-            checks::DRIVER_VERSION,
-            format!("driver extension v{driver} (kanata supports v{expected}.x)"),
-        ),
-        None => ok(
-            checks::DRIVER_VERSION,
-            format!(
-                "driver extension bundle v{driver} — note this differs from the pqrs \
-                 pkg/release version; check your kanata release notes name the pkg you installed"
-            ),
-        ),
-    }
+    Table::embedded().check(
+        kanata_version(health),
+        crate::health::driver::driver_pkg_version().await,
+    )
+}
+
+/// The version of the kanata last started, as a comparable value.
+fn kanata_version(health: &HealthState) -> Option<Version> {
+    parse_version(&health.snapshot().kanata_version?)
 }
 
 /// SPEC §6.5a: something must keep the VHID daemon alive across reboots —
@@ -244,7 +219,7 @@ fn alt_kanata_location(peer_uid: u32) -> Option<PathBuf> {
 /// step was unreachable). The manager-app-on-disk signal is the same one
 /// `driver_not_activated_check` uses to tell pkg-missing from not-activated.
 /// Skipped-OK under `--skip-driver-check` so dev/CI doctor stays green (§6.5).
-fn driver_present_check(probe_enabled: bool) -> DoctorCheck {
+fn driver_present_check(probe_enabled: bool, health: &HealthState) -> DoctorCheck {
     if !probe_enabled {
         return ok(
             checks::DRIVER_PRESENT,
@@ -261,12 +236,17 @@ fn driver_present_check(probe_enabled: bool) -> DoctorCheck {
             ),
         )
     } else {
+        let install = kanata_version(health)
+            .and_then(|kanata| Table::embedded().recommended_driver(kanata))
+            .map_or_else(
+                || "install the Karabiner-DriverKit-VirtualHIDDevice pkg".to_string(),
+                compat::install_hint,
+            );
         fail(
             checks::DRIVER_PRESENT,
             "Karabiner-DriverKit-VirtualHIDDevice pkg not installed \
              (no VirtualHIDDevice-Manager on disk)",
-            "install the Karabiner-DriverKit-VirtualHIDDevice pkg named in your kanata \
-             release notes, then run the Setup Assistant to activate + approve it",
+            format!("{install}, then run the Setup Assistant to activate + approve it"),
         )
     }
 }

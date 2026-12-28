@@ -73,8 +73,8 @@ pub fn steps() -> Vec<WizardStep> {
         WizardStep {
             title: "Install the Karabiner driver",
             instruction: "kanata needs the Karabiner-DriverKit-VirtualHIDDevice driver — \
-                          install the version named in your kanata release notes \
-                          (SPEC §2: the newest driver is not always the supported one).",
+                          Health Check names the version your kanata needs (the \
+                          newest driver is not always the supported one).",
             run: None,
             open: Some(KARABINER_DRIVER_URL),
             copy: None,
@@ -82,8 +82,9 @@ pub fn steps() -> Vec<WizardStep> {
         },
         WizardStep {
             title: "Match the driver version to kanata",
-            instruction: "If doctor reports a driver/kanata version mismatch, install the \
-                          driver release your kanata version supports.",
+            instruction: "The installed driver does not work with your kanata version. \
+                          Install the driver version named in Health Check, then restart \
+                          your Mac.",
             run: None,
             open: Some(KARABINER_DRIVER_URL),
             copy: None,

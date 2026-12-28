@@ -8,6 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod backoff;
+pub mod compat;
 pub mod config;
 pub mod debounce;
 pub mod device;

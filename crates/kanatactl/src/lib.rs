@@ -6,6 +6,7 @@
 //! `install` (SPEC §9, §10) is a separate concern: it never talks to the
 //! socket, since a fresh `install` runs before the daemon exists at all.
 
+pub mod compat;
 pub mod install;
 
 use std::path::Path;

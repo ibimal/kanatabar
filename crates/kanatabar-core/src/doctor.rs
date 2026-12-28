@@ -28,8 +28,9 @@ pub mod checks {
     pub const DRIVER_PRESENT: &str = "driver present";
     /// The Karabiner DriverKit extension is `activated enabled`.
     pub const DRIVER: &str = "karabiner driver";
-    /// The installed driver version matches what the installed kanata
-    /// supports (SPEC §2 version coupling; report-only where unknown).
+    /// The installed driver speaks the client protocol the installed kanata
+    /// needs (SPEC §2 version coupling, [`crate::compat`]; passes as "unknown"
+    /// for versions outside the compatibility table).
     pub const DRIVER_VERSION: &str = "driver version";
     /// The Karabiner VirtualHIDDevice daemon is running.
     pub const VHID_DAEMON: &str = "vhid daemon";

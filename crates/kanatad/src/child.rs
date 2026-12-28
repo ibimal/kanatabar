@@ -258,13 +258,13 @@ pub fn classify_unrequested_exit(result: io::Result<ExitStatus>) -> ExitClass {
 }
 
 /// Run `<bin> --version` and return kanata's reported version string, or `None`
-/// if it could not be determined (SPEC §6.5).
-pub async fn query_version(bin: &std::path::Path) -> Option<String> {
-    let output = Command::new(bin)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
+/// if it could not be determined within `timeout` (SPEC §6.5).
+pub async fn query_version(bin: &std::path::Path, timeout: Duration) -> Option<String> {
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(timeout, cmd.output())
         .await
+        .ok()?
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     kanatabar_core::kanata::parse_version(&text).map(|v| v.to_string())

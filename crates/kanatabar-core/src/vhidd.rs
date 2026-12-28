@@ -22,6 +22,13 @@ pub const VHIDD_BINARY: &str = "/Library/Application Support/org.pqrs/\
      Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/\
      Karabiner-VirtualHIDDevice-Daemon";
 
+/// The VHID daemon's `Info.plist`. Its `CFBundleShortVersionString` is the
+/// driver **pkg** version (verified on HW 2026-12-28: `6.2.0`), and the daemon
+/// is the process kanata's client talks to.
+pub const VHIDD_INFO_PLIST: &str = "/Library/Application Support/org.pqrs/\
+     Karabiner-DriverKit-VirtualHIDDevice/Applications/\
+     Karabiner-VirtualHIDDevice-Daemon.app/Contents/Info.plist";
+
 /// The extension-activation manager the driver pkg installs (hidden in
 /// /Applications — the dot is intentional). The pqrs README's documented
 /// activation is `<MANAGER_BINARY> activate`, run **without** sudo in the

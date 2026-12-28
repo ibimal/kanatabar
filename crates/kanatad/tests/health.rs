@@ -133,6 +133,47 @@ async fn healthy_driver_allows_start() {
     handle.shutdown().await.unwrap();
 }
 
+/// `brew upgrade` replaces kanata under a running daemon: the next start must
+/// report the new version, not the one cached from the first start.
+#[tokio::test]
+async fn restart_refreshes_the_kanata_version() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("t.kbd");
+    std::fs::write(&cfg, ";; mock\n").unwrap();
+    let bin = tmp.path().join("kanata");
+    let version_file = tmp.path().join("version");
+    std::fs::write(&version_file, "kanata 1.12.0\n").unwrap();
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && exec cat '{}'\nexec '{}' \"$@\"\n",
+            version_file.display(),
+            mock_bin().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let health = HealthState::default();
+    let mut config = SupervisorConfig::new(bin, cfg);
+    config.health = health.clone();
+    let handle = supervisor::start(config);
+    let mut events = handle.subscribe();
+
+    handle.send(Command::Start).await.unwrap();
+    collect_until(&mut events, |c| c.to == S::Running, 3).await;
+    assert_eq!(health.snapshot().kanata_version.as_deref(), Some("1.12.0"));
+
+    std::fs::write(&version_file, "kanata 1.13.0\n").unwrap();
+    handle.send(Command::Restart).await.unwrap();
+    collect_until(&mut events, |c| c.to == S::Running, 6).await;
+    assert_eq!(health.snapshot().kanata_version.as_deref(), Some("1.13.0"));
+
+    handle.shutdown().await.unwrap();
+}
+
 /// The orphan sweep kills a live kanata recorded from a previous daemon
 /// (SPEC §6.1b), and leaves an unrelated process alone.
 #[tokio::test]

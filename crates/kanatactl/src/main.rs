@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use kanatabar_core::ipc::{DoctorCheck, Event, RequestPayload, ResponsePayload, Status};
+use kanatabar_core::ipc::{DoctorCheck, Event, RequestPayload, Response, ResponsePayload, Status};
 use kanatabar_core::state::SupervisorState;
 use kanatactl::install::{self, Component, InstallConfig};
 use kanatactl::{Client, DEFAULT_SOCKET};
@@ -79,11 +79,15 @@ enum Command {
         state: OnOff,
     },
     /// Run the full preflight checklist (SPEC §9). `--json` doubles as a
-    /// bug-report bundle.
+    /// bug-report bundle. Downloads the newest driver compatibility table when
+    /// the built-in one does not list the installed versions.
     Doctor {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Never use the network.
+        #[arg(long)]
+        offline: bool,
     },
     /// Install the daemon (LaunchDaemon) and/or agent (LaunchAgent) (SPEC §9,
     /// §10). Requires root (`sudo`).
@@ -235,7 +239,7 @@ async fn main() -> ExitCode {
         Err(err) => {
             // `doctor` still reports — an unreachable daemon is itself the
             // first failed check (SPEC §9), so it works before/after install.
-            if let Command::Doctor { json } = &command {
+            if let Command::Doctor { json, .. } = &command {
                 render_doctor(&doctor_offline_report(&cli.socket), *json);
                 return ExitCode::from(EXIT_CANNOT_CONNECT);
             }
@@ -269,7 +273,7 @@ async fn main() -> ExitCode {
             )
             .await
         }
-        Command::Doctor { json } => doctor(&mut client, json).await,
+        Command::Doctor { json, offline } => doctor(&mut client, json, offline).await,
         Command::Install(_) | Command::Uninstall(_) | Command::Completions { .. } => {
             unreachable!("handled above")
         }
@@ -588,13 +592,26 @@ async fn watch(client: &mut Client) -> u8 {
 
 /// Fetch and render the doctor report; exit 0 when every check passes, else 1
 /// (SPEC §9). The report is the manual-QA oracle.
-async fn doctor(client: &mut Client, json: bool) -> u8 {
+async fn doctor(client: &mut Client, json: bool, offline: bool) -> u8 {
     let response = match client.request(RequestPayload::Doctor).await {
         Ok(response) => response,
         Err(err) => return operational(err),
     };
     match response.payload {
-        ResponsePayload::DoctorReport { checks } => {
+        ResponsePayload::DoctorReport { mut checks } => {
+            if !offline {
+                if let Ok(Response {
+                    payload: ResponsePayload::Status(status),
+                    ..
+                }) = client.request(RequestPayload::GetStatus).await
+                {
+                    kanatactl::compat::resolve_unknown(
+                        &mut checks,
+                        status.kanata_version.as_deref(),
+                    )
+                    .await;
+                }
+            }
             render_doctor(&checks, json);
             if kanatabar_core::doctor::all_ok(&checks) {
                 EXIT_OK

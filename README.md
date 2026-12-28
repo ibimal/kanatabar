@@ -38,7 +38,8 @@ runbook and results, and [CHANGELOG.md](CHANGELOG.md) for what's new.
 
 - macOS on Apple Silicon or Intel (developed and hardware-verified on macOS 26.5)
 - [kanata](https://github.com/jtroo/kanata) (e.g. `brew install kanata`)
-- [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) — the standalone driver package (**not** all of Karabiner-Elements; but coexists with it if you have it)
+- [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) — the standalone driver package (**not** all of Karabiner-Elements; but coexists with it if you have it).
+  Its version must match your kanata: kanata 1.13 needs driver v8.0.0, and kanata 1.10 to 1.12 use v6.2.0. `kanatactl doctor` checks this and names the version to install.
 
 ## Install
 
@@ -105,7 +106,7 @@ kanatactl preset list|switch|add|remove   manage presets (no hand-editing config
 kanatactl config validate|apply|reload    check/apply a .kbd; reload config.toml
 kanatactl logs [-f]         the daemon's buffered log
 kanatactl devices           input devices the daemon can see
-kanatactl doctor [--json]   preflight checklist; --json doubles as a bug-report bundle
+kanatactl doctor [--json] [--offline]   preflight checklist; --json doubles as a bug-report bundle
 kanatactl completions bash|zsh|fish   shell completions (install drops them in place)
 sudo kanatactl install|uninstall
 ```
@@ -114,9 +115,9 @@ sudo kanatactl install|uninstall
 
 ```text
 ✅ daemon             kanatad 0.1.3 reachable
-✅ kanata binary      /opt/homebrew/bin/kanata (1.12.0)
+✅ kanata binary      /opt/homebrew/bin/kanata (1.13.0)
 ✅ karabiner driver   DriverKit extension activated + enabled
-✅ driver version     bundle version vs kanata release notes
+✅ driver version     driver v8.0.0 matches kanata 1.13.0 (both use protocol 7)
 ✅ vhid daemon        Karabiner VirtualHIDDevice daemon running
 ✅ vhid daemon managed  managed by KanataBar's LaunchDaemon
 ✅ input monitoring   granted (IOHIDCheckAccess, fresh probe)

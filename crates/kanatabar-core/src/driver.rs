@@ -45,35 +45,6 @@ impl DriverState {
 /// The bundle/name substring identifying the Karabiner virtual HID extension.
 const KARABINER_EXTENSION: &str = "Karabiner-DriverKit-VirtualHIDDevice";
 
-/// The installed Karabiner driver **extension-bundle** version from
-/// `systemextensionsctl list` — the bundle column reads `org.pqrs.… (x.y.z/x.y.z)`;
-/// the first number is taken. `None` when the extension is absent or the
-/// column is unparseable.
-///
-/// ⚠️ HW finding (2026-07-11): this is the `.dext` **bundle** version (e.g.
-/// `1.8.0`), which pqrs versions **independently of the pkg/release version**
-/// (v6.x/v8.x) that kanata release notes reference. The two must not be
-/// compared against each other.
-pub fn parse_driver_version(output: &str) -> Option<crate::kanata::Version> {
-    let line = output.lines().find(|l| l.contains(KARABINER_EXTENSION))?;
-    let open = line.find('(')?;
-    let rest = &line[open + 1..];
-    let end = rest.find(['/', ')'])?;
-    crate::kanata::parse_version(&rest[..end])
-}
-
-/// The Karabiner driver **extension-bundle major** a given kanata release
-/// supports (SPEC §2 version coupling). Currently always `None` ("unknown —
-/// don't judge"): kanata release notes pin the **pkg** version (e.g. v6.2.0),
-/// but `systemextensionsctl` reports the independently-versioned **bundle**
-/// (e.g. 1.8.0 — verified on HW 2026-07-11), and no reliable pkg↔bundle
-/// mapping is known. Add verified *bundle*-version pairs here if/when pqrs
-/// documents them; until then the doctor `driver version` check is
-/// report-only.
-pub fn supported_driver_major(_kanata: crate::kanata::Version) -> Option<u32> {
-    None
-}
-
 /// Parse `systemextensionsctl list` output for the Karabiner extension's state.
 ///
 /// Each extension row ends with a bracketed state such as `[activated enabled]`;
@@ -181,32 +152,9 @@ enabled\tactive\tteamID\tbundleID (version)\tname\t[state]
         assert_eq!(parse_systemextensions(EMPTY), DriverState::NotFound);
     }
 
-    #[test]
-    fn parses_driver_version_from_bundle_column() {
-        use crate::kanata::Version;
-        assert_eq!(parse_driver_version(ACTIVATED), Some(Version::new(5, 0, 0)));
-        // Version present even when the extension isn't enabled yet.
-        assert_eq!(
-            parse_driver_version(WAITING_FOR_USER),
-            Some(Version::new(5, 0, 0))
-        );
-        assert_eq!(parse_driver_version(NO_KARABINER), None);
-        assert_eq!(parse_driver_version(EMPTY), None);
-    }
-
-    #[test]
-    fn driver_coupling_is_report_only_until_a_bundle_mapping_is_verified() {
-        use crate::kanata::Version;
-        // HW 2026-07-11: systemextensionsctl reports the .dext *bundle*
-        // version (1.8.0), not the pkg version kanata release notes pin
-        // (v6.x/v8.x) — so no version may be judged incompatible yet.
-        assert_eq!(supported_driver_major(Version::new(1, 12, 0)), None);
-        assert_eq!(supported_driver_major(Version::new(1, 8, 1)), None);
-    }
-
     /// The real `systemextensionsctl list` captured on hardware (2026-07-11):
     /// tab-separated, bundle version `1.8.0` while the installed pkg was a
-    /// July-2026 release — the bundle≠pkg fact the coupling rule respects.
+    /// July-2026 release — why `compat` compares pkg versions instead.
     #[test]
     fn parses_the_captured_hw_output() {
         const HW_CAPTURE: &str = "\
@@ -218,10 +166,6 @@ enabled\tactive\tteamID\tbundleID (version)\tname\t[state]
         assert_eq!(
             parse_systemextensions(HW_CAPTURE),
             DriverState::ActivatedEnabled
-        );
-        assert_eq!(
-            parse_driver_version(HW_CAPTURE),
-            Some(crate::kanata::Version::new(1, 8, 0))
         );
     }
 }

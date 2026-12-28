@@ -12,6 +12,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use kanatabar_core::driver::{parse_systemextensions, DriverState};
+use kanatabar_core::kanata::{parse_version, Version};
 use tokio::process::Command;
 use tracing::{debug, warn};
 
@@ -61,8 +62,7 @@ pub async fn check() -> DriverHealth {
 
 /// Raw `systemextensionsctl list` output, or `None` if it could not be run.
 /// Absolute path: a root daemon must not resolve helpers via `PATH` (§14).
-/// Public so `doctor` can also read the driver *version* from it (§6.5a).
-pub async fn systemextensions_output() -> Option<String> {
+async fn systemextensions_output() -> Option<String> {
     let output = Command::new("/usr/bin/systemextensionsctl")
         .arg("list")
         .stdin(Stdio::null())
@@ -78,6 +78,22 @@ async fn extension_state() -> Option<DriverState> {
     let state = parse_systemextensions(&text);
     debug!(?state, "parsed systemextensionsctl list");
     Some(state)
+}
+
+/// The installed driver **pkg** version (SPEC §2), or `None` if it is absent or
+/// unreadable. Absolute path: no `PATH` lookup from a root daemon (§14).
+pub async fn driver_pkg_version() -> Option<Version> {
+    let output = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(kanatabar_core::vhidd::VHIDD_INFO_PLIST)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_version(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// Whether the Karabiner VHID daemon process is running. [VERIFY] the exact

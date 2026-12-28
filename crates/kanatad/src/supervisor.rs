@@ -524,11 +524,34 @@ impl Task {
         }
     }
 
+    /// Re-read kanata's version on every start: `brew upgrade` replaces the
+    /// binary under a running daemon. Logs on change, and warns below the
+    /// known-good floor (§6.5).
+    async fn refresh_kanata_version(&self, bin: &std::path::Path) {
+        let version = child::query_version(bin, self.config.preflight_timeout).await;
+        if version == self.config.health.snapshot().kanata_version {
+            return;
+        }
+        self.config.health.set_kanata_version(version.clone());
+        let Some(version) = version else { return };
+        info!(%version, "kanata version");
+        if kanatabar_core::kanata::parse_version(&version)
+            .is_some_and(|parsed| parsed < crate::config::KANATA_VERSION_FLOOR)
+        {
+            warn!(%version, floor = %crate::config::KANATA_VERSION_FLOOR,
+                "kanata is older than the known-good floor");
+        }
+    }
+
     /// Preflight (§6.1, §6.5) then spawn; returns the machine event describing
     /// how it went. Reads the current spawn target from [`ActiveConfig`], so a
     /// preset switch or config apply takes effect on the next spawn.
     async fn spawn_child(&mut self) -> MachineEvent {
         let target = self.active.spawn_target();
+
+        // Before the driver preflight, so `doctor` can name the driver to
+        // install even when the preflight fails.
+        self.refresh_kanata_version(&target.kanata_bin).await;
 
         // Driver preflight [HARD] (§6.5): never spawn (or crash-loop) when the
         // Karabiner driver/daemon is unavailable — go Degraded with a reason.
@@ -546,21 +569,6 @@ impl Task {
                     error!("Karabiner VirtualHIDDevice daemon not running");
                     return MachineEvent::Fault(DegradedReason::VhidDaemonDown);
                 }
-            }
-        }
-
-        // Log kanata's version and warn if below the known-good floor (§6.5).
-        // Queried once (not on every restart/backoff retry).
-        if self.config.health.snapshot().kanata_version.is_none() {
-            if let Some(version) = child::query_version(&target.kanata_bin).await {
-                self.config.health.set_kanata_version(Some(version.clone()));
-                if let Some(parsed) = kanatabar_core::kanata::parse_version(&version) {
-                    if parsed < crate::config::KANATA_VERSION_FLOOR {
-                        warn!(%version, floor = %crate::config::KANATA_VERSION_FLOOR,
-                            "kanata is older than the known-good floor");
-                    }
-                }
-                info!(%version, "kanata version");
             }
         }
 

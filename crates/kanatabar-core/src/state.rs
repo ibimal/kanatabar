@@ -88,9 +88,9 @@ impl DegradedReason {
             }
             Self::OutputBackendUnavailable => {
                 "kanata cannot reach its virtual-keyboard output — keys are NOT remapped. \
-                 Likely a Karabiner driver version mismatch: install the driver pkg named \
-                 in your kanata release notes (the newest pqrs release is not always \
-                 compatible), then approve it and Restart"
+                 Likely a Karabiner driver version mismatch: see `driver version` in \
+                 `kanatactl doctor`. If that check passes, restart your Mac: the old \
+                 driver process may still be running"
             }
         }
     }
