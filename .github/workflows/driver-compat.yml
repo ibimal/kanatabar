@@ -16,7 +16,7 @@ concurrency: driver-compat
 
 jobs:
   update:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       BRANCH: automation/driver-compat
