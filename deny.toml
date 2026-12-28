@@ -11,6 +11,11 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # The fix is in tao 0.37, which would also move wry and the tray's windows.
+    # Drop this entry with that upgrade.
+    { id = "RUSTSEC-2026-0717", reason = "X11 display handles on Linux/BSD only; KanataBar builds for macOS" },
+]
 
 [licenses]
 version = 2
