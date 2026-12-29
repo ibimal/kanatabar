@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
+**KanataBar now guides you to the right permission list on macOS 27.** After you
+update, remove `kanatad` from Input Monitoring and System & App Protection
+Override, then add `/usr/local/bin/kanatad` to both again. On macOS 26 and
+earlier, the second list is Accessibility. Remapping stays off until you do.
+
 ### Fixed
 
 - `kanatactl doctor`, the Setup Assistant and the Degraded message now send you
@@ -15,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named Accessibility is only for assistive apps.
 - `doctor` no longer passes when macOS 27.3 limits kanatad's permission to
   chosen apps. It now asks you to pick Override System Protections instead.
+
+### Changed
+
+- The Setup Assistant's two permission steps are shorter.
 
 ## [1.1.0] - 2026-12-28
 
@@ -268,7 +279,9 @@ Initial public release. Hardware-verified end-to-end on macOS 26.5 with kanata 1
 - Clean uninstall: removes every installed path and launchd job, leaves shared
   directories and Karabiner files untouched (audited).
 
-[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/ibimal/kanatabar/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/ibimal/kanatabar/releases/tag/v1.1.1
+[1.1.0]: https://github.com/ibimal/kanatabar/releases/tag/v1.1.0
 [1.0.3]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.3
 [1.0.2]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.2
 [1.0.1]: https://github.com/ibimal/kanatabar/releases/tag/v1.0.1
