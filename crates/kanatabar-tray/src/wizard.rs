@@ -90,25 +90,19 @@ pub fn steps() -> Vec<WizardStep> {
 fn accessibility_instruction(pane: AccessibilityPane) -> &'static str {
     match pane {
         AccessibilityPane::Accessibility => {
-            "Add /usr/local/bin/kanatad to Accessibility too (+ button, \
-             Cmd+Shift+G to type the path) — macOS requires BOTH permissions \
-             on the supervising daemon. After updating KanataBar, remove (−) \
-             and re-add (+) this entry (kanata updates don't affect it)."
+            "In Accessibility, click + and add /usr/local/bin/kanatad (Cmd+Shift+G \
+             to type the path). After a KanataBar update, remove the old entry first."
         }
         AccessibilityPane::DeviceControl => {
-            "Add /usr/local/bin/kanatad to Device Control and Data Access, \
-             macOS 27's name for Accessibility (+ button, Cmd+Shift+G to type \
-             the path) — macOS requires BOTH permissions on the supervising \
-             daemon. After updating KanataBar, remove (−) and re-add (+) this \
-             entry (kanata updates don't affect it)."
+            "In Device Control and Data Access, click + and add \
+             /usr/local/bin/kanatad (Cmd+Shift+G to type the path). After a \
+             KanataBar update, remove the old entry first."
         }
         AccessibilityPane::ProtectionOverride => {
-            "Add /usr/local/bin/kanatad to System & App Protection Override \
-             (+ button, Cmd+Shift+G to type the path). If macOS offers a \
-             choice, pick Override System Protections, not Choose Apps. The \
-             list still named Accessibility is only for assistive apps. After \
-             updating KanataBar, remove (−) and re-add (+) this entry (kanata \
-             updates don't affect it)."
+            "In System & App Protection Override, click + and add \
+             /usr/local/bin/kanatad (Cmd+Shift+G to type the path). If asked, pick \
+             Override System Protections. After a KanataBar update, remove the old \
+             entry first."
         }
     }
 }
@@ -158,11 +152,9 @@ fn steps_for(pane: AccessibilityPane) -> Vec<WizardStep> {
         },
         WizardStep {
             title: "Grant Input Monitoring",
-            instruction: "Add /usr/local/bin/kanatad to Input Monitoring (+ button, \
-                          Cmd+Shift+G to type the path) — macOS attributes kanata's device \
-                          access to the supervising daemon, so kanata's own self-registered \
-                          entry is not the one checked. After updating KanataBar, remove (−) \
-                          and re-add (+) this entry (kanata updates don't affect it).",
+            instruction: "In Input Monitoring, click + and add /usr/local/bin/kanatad \
+                          (Cmd+Shift+G to type the path). After a KanataBar update, \
+                          remove the old entry first.",
             run: None,
             open: Some(panes::INPUT_MONITORING),
             copy: None,
@@ -299,7 +291,8 @@ mod tests {
                 .find(|s| s.verifies == Some(checks::ACCESSIBILITY))
                 .expect("accessibility step exists");
             assert!(
-                step.instruction.contains(&format!("to {}", pane.name())),
+                step.instruction
+                    .starts_with(&format!("In {},", pane.name())),
                 "{pane:?}: {}",
                 step.instruction
             );
