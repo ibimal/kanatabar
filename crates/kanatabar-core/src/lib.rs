@@ -19,6 +19,7 @@ pub mod kanata;
 pub mod logring;
 pub mod machine;
 pub mod pathsafety;
+pub mod permissions;
 pub mod state;
 pub mod vhidd;
 

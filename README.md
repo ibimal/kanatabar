@@ -63,7 +63,9 @@ sudo ./target/release/kanatactl install   # LaunchDaemon (supervisor) + LaunchAg
 ```
 
 Then follow the menu-bar app's **Setup Assistant…** — it walks you through activating
-the driver and granting Input Monitoring + Accessibility, one step at a time. Permission
+the driver and granting Input Monitoring + Accessibility, one step at a time. macOS 27.3
+and later call the second one **System & App Protection Override**: add `kanatad` there,
+and if macOS offers a choice, pick **Override System Protections**. Permission
 steps verify themselves live: flip the toggle in System Settings and the step goes green
 within seconds — and once both permissions are granted, the daemon starts kanata by
 itself (no restarts, no commands). Or do it headless with `kanatactl doctor`, which

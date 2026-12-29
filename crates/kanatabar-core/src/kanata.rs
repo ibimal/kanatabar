@@ -335,6 +335,17 @@ mod tests {
             ),
             Some(StderrFault::PermissionDenied)
         );
+        // From kanata v1.13.0's source (oskbd/macos.rs): Input Monitoring is
+        // granted and only Accessibility is missing.
+        assert_eq!(
+            classify_fault_line(
+                "kanata needs macOS Accessibility permission. Enable kanata in System \
+                 Settings -> Privacy & Security -> Accessibility, then restart kanata. \
+                 This is the commonly-missed second permission behind the \
+                 `IOHIDDeviceOpen error: (iokit/common) not permitted` failure (issue #1211)."
+            ),
+            Some(StderrFault::PermissionDenied)
+        );
     }
 
     #[test]

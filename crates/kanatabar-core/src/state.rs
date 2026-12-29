@@ -73,7 +73,8 @@ impl DegradedReason {
             Self::KanataBinMissing => "kanata binary not found — install kanata or set kanata_bin",
             Self::InputMonitoringDenied => {
                 "macOS denied kanata input access — grant BOTH Input Monitoring AND \
-                 Accessibility to /usr/local/bin/kanatad in System Settings (kanata's own \
+                 Accessibility (macOS 27.3 and later: System & App Protection Override) to \
+                 /usr/local/bin/kanatad in System Settings (kanata's own \
                  entry is not the one macOS checks); after updating KanataBar, remove (−) \
                  and re-add (+) both entries. KanataBar restarts kanata automatically \
                  once both are granted"

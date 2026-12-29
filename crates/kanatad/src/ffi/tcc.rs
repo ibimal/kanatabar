@@ -21,6 +21,12 @@
 //!
 //! All `unsafe` in the daemon lives under this module (CLAUDE.md, SPEC §14).
 
+use core_foundation::base::TCFType;
+use core_foundation::dictionary::CFDictionary;
+use core_foundation::string::CFString;
+use core_foundation_sys::dictionary::CFDictionaryRef;
+use core_foundation_sys::string::CFStringRef;
+
 /// The result of an `IOHIDCheckAccess` query (`IOHIDAccessType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStatus {
@@ -57,6 +63,41 @@ impl std::str::FromStr for AccessStatus {
     }
 }
 
+/// The Accessibility permission, including the partial form macOS 27.3 added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessibilityAccess {
+    /// Trusted for every app.
+    Full,
+    /// Trusted only for apps the user chose ("Choose Apps").
+    Limited,
+    /// Not trusted.
+    Denied,
+}
+
+/// Wire form for the `kanatad tcc-status` probe (`full`/`limited`/`denied`);
+/// [`std::str::FromStr`] is the inverse.
+impl std::fmt::Display for AccessibilityAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            AccessibilityAccess::Full => "full",
+            AccessibilityAccess::Limited => "limited",
+            AccessibilityAccess::Denied => "denied",
+        })
+    }
+}
+
+impl std::str::FromStr for AccessibilityAccess {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        match s {
+            "full" => Ok(AccessibilityAccess::Full),
+            "limited" => Ok(AccessibilityAccess::Limited),
+            "denied" => Ok(AccessibilityAccess::Denied),
+            _ => Err(()),
+        }
+    }
+}
+
 // IOHIDRequestType (IOKit/hid/IOHIDLib.h): the access we care about is the
 // ability to *listen* to HID events (Input Monitoring).
 const K_IOHID_REQUEST_TYPE_LISTEN_EVENT: u32 = 1;
@@ -74,6 +115,7 @@ extern "C" {
 extern "C" {
     // Apple's `Boolean` is an unsigned char; model it as u8 and compare != 0.
     fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
 }
 
 /// The calling process's Input Monitoring (listen-event) grant.
@@ -90,11 +132,52 @@ pub fn input_monitoring_access() -> AccessStatus {
     }
 }
 
-/// Whether the calling process is a trusted Accessibility client. The
-/// non-prompting form (`AXIsProcessTrusted`) — never surfaces a dialog, so
-/// it is safe to poll from the doctor.
-pub fn accessibility_trusted() -> bool {
+/// How much the calling process may control through Accessibility. Never
+/// prompts, so it is safe to poll from the doctor.
+///
+/// From macOS 27.3 the user can limit the permission to chosen apps, and
+/// `AXIsProcessTrusted` returns true for that too (HIServices/AXUIElement.h).
+/// The two constants that ask about *all* apps exist only from 27.3, so they
+/// are looked up at run time; without them, trusted means trusted for all.
+pub fn accessibility_access() -> AccessibilityAccess {
     // SAFETY: `AXIsProcessTrusted` takes no arguments and only reads the
     // calling process's trust state; it never prompts.
-    unsafe { AXIsProcessTrusted() != 0 }
+    if unsafe { AXIsProcessTrusted() } == 0 {
+        return AccessibilityAccess::Denied;
+    }
+    match trusted_for_all_apps() {
+        Some(false) => AccessibilityAccess::Limited,
+        Some(true) | None => AccessibilityAccess::Full,
+    }
+}
+
+/// Whether the calling process is trusted for every app. `None` before macOS
+/// 27.3, where the question does not exist.
+fn trusted_for_all_apps() -> Option<bool> {
+    let key = cfstring_constant(c"kAXTrustedCheckOptionTargetBundleIdentifier")?;
+    let all_apps = cfstring_constant(c"kAXTrustedCheckTargetAllApplications")?;
+    let options = CFDictionary::from_CFType_pairs(&[(key, all_apps)]);
+    // SAFETY: `options` is a valid CFDictionary that outlives the call, and it
+    // omits `kAXTrustedCheckOptionPrompt`, so no dialog is shown.
+    Some(unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) } != 0)
+}
+
+/// The value of an exported `CFStringRef` constant, or `None` when this macOS
+/// version does not have it.
+fn cfstring_constant(symbol: &std::ffi::CStr) -> Option<CFString> {
+    // SAFETY: `symbol` is NUL-terminated, and `RTLD_DEFAULT` searches the
+    // images already loaded (ApplicationServices is linked above).
+    let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
+    if address.is_null() {
+        return None;
+    }
+    // SAFETY: callers pass only names that the SDK declares as `CFStringRef`,
+    // so a non-null address points at an initialized `CFStringRef`.
+    let value = unsafe { *address.cast::<CFStringRef>() };
+    if value.is_null() {
+        return None;
+    }
+    // SAFETY: `value` is a valid framework-owned string; the get rule retains
+    // it for the returned wrapper.
+    Some(unsafe { CFString::wrap_under_get_rule(value) })
 }

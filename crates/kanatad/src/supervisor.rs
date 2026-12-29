@@ -22,6 +22,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::child::{self, ChildWake, KanataChild, Preflight, SpawnError};
 use crate::config::{ActiveConfig, SupervisorConfig};
+use crate::ffi::tcc::AccessibilityAccess;
 use crate::statefile::{self, PersistedState};
 
 /// Retry-on-grant poll cadence (SPEC §6.5): how often the fresh-child TCC
@@ -171,6 +172,7 @@ pub fn start_with(config: SupervisorConfig, active: ActiveConfig) -> SupervisorH
             healthy_timer: None,
             backend_timer: None,
             grant_timer: None,
+            limited_grant_tried: false,
             events: event_tx.clone(),
             snapshot: snap_tx,
         }
@@ -217,8 +219,28 @@ struct Task {
     /// because the grant was unobservable; the probe makes it observable, so
     /// no-retry becomes retry-exactly-when-granted (never a blind loop).
     grant_timer: Option<Pin<Box<Sleep>>>,
+    /// The watch already restarted kanata under an Accessibility permission
+    /// limited to chosen apps (macOS 27.3+). It may not be enough, so kanata
+    /// gets one try with it instead of a restart every few seconds.
+    limited_grant_tried: bool,
     events: broadcast::Sender<StateChanged>,
     snapshot: watch::Sender<Snapshot>,
+}
+
+/// Whether the retry-on-grant watch should restart kanata for the access it
+/// just read (see `Task::limited_grant_tried`).
+fn should_restart(access: AccessibilityAccess, limited_tried: &mut bool) -> bool {
+    match access {
+        AccessibilityAccess::Limited => !std::mem::replace(limited_tried, true),
+        AccessibilityAccess::Full => {
+            *limited_tried = false;
+            true
+        }
+        AccessibilityAccess::Denied => {
+            *limited_tried = false;
+            false
+        }
+    }
 }
 
 impl Task {
@@ -420,12 +442,15 @@ impl Task {
                     // bounds the worst case, and `biased` puts commands first
                     // on the next iteration either way.
                     self.grant_timer = None;
-                    if crate::doctor::tcc_grants_ready().await == Some(true) {
-                        info!(
-                            "Input Monitoring + Accessibility now granted \
-                             (fresh probe); restarting kanata"
-                        );
-                        self.dispatch(MachineEvent::Restart).await;
+                    if let Some(access) = crate::doctor::tcc_grants().await {
+                        if should_restart(access, &mut self.limited_grant_tried) {
+                            info!(
+                                ?access,
+                                "Input Monitoring + Accessibility now granted \
+                                 (fresh probe); restarting kanata"
+                            );
+                            self.dispatch(MachineEvent::Restart).await;
+                        }
                     }
                 }
             }
@@ -640,5 +665,24 @@ impl Task {
         if let Err(err) = statefile::persist(dir, &state) {
             warn!(%err, dir = %dir.display(), "failed to persist state.json");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limited_permission_gets_one_restart_until_it_changes() {
+        use AccessibilityAccess::{Denied, Full, Limited};
+        let mut tried = false;
+        let restarts = [
+            Denied, Limited, Limited, Limited, Full, Full, Limited, Denied, Limited,
+        ]
+        .map(|access| should_restart(access, &mut tried));
+        assert_eq!(
+            restarts,
+            [false, true, false, false, true, true, true, false, true]
+        );
     }
 }

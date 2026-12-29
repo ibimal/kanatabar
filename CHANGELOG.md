@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `kanatactl doctor`, the Setup Assistant and the Degraded message now send you
+  to the right permission list on macOS 27. macOS 27.3 moved kanatad's
+  Accessibility permission to System & App Protection Override; the list still
+  named Accessibility is only for assistive apps.
+- `doctor` no longer passes when macOS 27.3 limits kanatad's permission to
+  chosen apps. It now asks you to pick Override System Protections instead.
+
 ## [1.1.0] - 2026-12-28
 
 **KanataBar now detects when your Karabiner driver does not work with your

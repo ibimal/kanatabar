@@ -13,9 +13,12 @@
 //! re-checkable (SPEC §11).
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use kanatabar_core::doctor::checks;
 use kanatabar_core::ipc::DoctorCheck;
+use kanatabar_core::kanata::parse_version;
+use kanatabar_core::permissions::AccessibilityPane;
 use kanatabar_core::state::DegradedReason;
 
 /// One wizard step (SPEC §11).
@@ -56,8 +59,9 @@ pub mod panes {
     /// Privacy & Security → Input Monitoring.
     pub const INPUT_MONITORING: &str =
         "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
-    /// Privacy & Security → Accessibility (some kanata configs need it too —
-    /// SPEC §2 [VERIFY]).
+    /// The list that holds kanatad's Accessibility permission. macOS 27.3
+    /// opens System & App Protection Override for this anchor (HW 2026-12-29),
+    /// so one URL serves every version.
     pub const ACCESSIBILITY: &str =
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 }
@@ -67,8 +71,49 @@ pub mod panes {
 pub const KARABINER_DRIVER_URL: &str =
     "https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases";
 
-/// The ordered wizard steps (SPEC §11).
+/// The ordered wizard steps (SPEC §11), worded for this Mac's macOS version.
 pub fn steps() -> Vec<WizardStep> {
+    static PANE: OnceLock<AccessibilityPane> = OnceLock::new();
+    steps_for(*PANE.get_or_init(|| {
+        let output = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output();
+        AccessibilityPane::for_macos(
+            output
+                .ok()
+                .and_then(|o| parse_version(&String::from_utf8_lossy(&o.stdout))),
+        )
+    }))
+}
+
+/// The Accessibility step's instruction, naming the list this macOS uses.
+fn accessibility_instruction(pane: AccessibilityPane) -> &'static str {
+    match pane {
+        AccessibilityPane::Accessibility => {
+            "Add /usr/local/bin/kanatad to Accessibility too (+ button, \
+             Cmd+Shift+G to type the path) — macOS requires BOTH permissions \
+             on the supervising daemon. After updating KanataBar, remove (−) \
+             and re-add (+) this entry (kanata updates don't affect it)."
+        }
+        AccessibilityPane::DeviceControl => {
+            "Add /usr/local/bin/kanatad to Device Control and Data Access, \
+             macOS 27's name for Accessibility (+ button, Cmd+Shift+G to type \
+             the path) — macOS requires BOTH permissions on the supervising \
+             daemon. After updating KanataBar, remove (−) and re-add (+) this \
+             entry (kanata updates don't affect it)."
+        }
+        AccessibilityPane::ProtectionOverride => {
+            "Add /usr/local/bin/kanatad to System & App Protection Override \
+             (+ button, Cmd+Shift+G to type the path). If macOS offers a \
+             choice, pick Override System Protections, not Choose Apps. The \
+             list still named Accessibility is only for assistive apps. After \
+             updating KanataBar, remove (−) and re-add (+) this entry (kanata \
+             updates don't affect it)."
+        }
+    }
+}
+
+fn steps_for(pane: AccessibilityPane) -> Vec<WizardStep> {
     vec![
         WizardStep {
             title: "Install the Karabiner driver",
@@ -125,10 +170,7 @@ pub fn steps() -> Vec<WizardStep> {
         },
         WizardStep {
             title: "Grant Accessibility",
-            instruction: "Add /usr/local/bin/kanatad to Accessibility too (+ button, \
-                          Cmd+Shift+G to type the path) — macOS requires BOTH permissions \
-                          on the supervising daemon. After updating KanataBar, remove (−) \
-                          and re-add (+) this entry (kanata updates don't affect it).",
+            instruction: accessibility_instruction(pane),
             run: None,
             open: Some(panes::ACCESSIBILITY),
             copy: None,
@@ -243,6 +285,25 @@ mod tests {
         assert!(steps.len() >= 5);
         assert_eq!(steps.first().unwrap().title, "Install the Karabiner driver");
         assert_eq!(steps.last().unwrap().title, "Verify");
+    }
+
+    #[test]
+    fn accessibility_step_names_the_list_this_macos_uses() {
+        for pane in [
+            AccessibilityPane::Accessibility,
+            AccessibilityPane::DeviceControl,
+            AccessibilityPane::ProtectionOverride,
+        ] {
+            let step = steps_for(pane)
+                .into_iter()
+                .find(|s| s.verifies == Some(checks::ACCESSIBILITY))
+                .expect("accessibility step exists");
+            assert!(
+                step.instruction.contains(&format!("to {}", pane.name())),
+                "{pane:?}: {}",
+                step.instruction
+            );
+        }
     }
 
     #[test]

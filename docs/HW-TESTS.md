@@ -1426,6 +1426,31 @@ covered by Run 10 — spot-check, don't re-verify per window.
 
 ***
 
+## Run 12 — macOS 27.3 permission list (Phase 12.9, SPEC §2)
+
+Needs macOS 27.3 or later. Installing a new build invalidates the permission, so this
+also covers the update path. Remapping is off until the last step.
+
+* [ ] **Install the build** — `just pkg`, then
+  `sudo installer -pkg dist/KanataBar-<version>.pkg -target /`. Use the pkg:
+  `kanatactl install` from a source build keeps the menu bar app already installed.
+  **Expect:** `kanatactl status` shows `Degraded`, and `kanatactl doctor` fails
+  `accessibility` and names **System & App Protection Override**.
+* [ ] **Setup Assistant** — open it from the menu bar.
+  **Expect:** the Grant Accessibility step names the same list, and "Open System
+  Settings" opens it.
+* [ ] **Limited permission** — remove `kanatad` (−), add it again (+), and pick
+  **Choose Apps** with any one app. Skip this if macOS offers no choice.
+  **Expect:** `doctor` fails `accessibility` with `limited`, and the log shows at most
+  one automatic kanata restart. Record whether kanata runs: \_\_\_\_\_\_\_.
+* [ ] **Full permission** — remove `kanatad` (−), add it again (+), and pick
+  **Override System Protections**.
+  **Expect:** within a few seconds `doctor` passes every check, the state is `Running`,
+  and remapped keys work. **This is the release blocker:** it proves the all-apps check
+  reads correctly from the root daemon.
+
+***
+
 ## Consolidated open \[VERIFY] ledger
 
 Resolve each during the run noted; record the answer here (these feed code

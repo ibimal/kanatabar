@@ -99,6 +99,17 @@ Non-goals: Linux/Windows; reimplementing remapping; a config *editor* GUI (open 
   process): the kanata binary itself needs **no** grants, and its self-registered Input
   Monitoring entry is not consulted. Approval clicks cannot be automated — the wizard opens
   the right pane and verifies afterwards behaviorally.
+- **Where the Accessibility permission lives [verified on HW 2026-12-29, macOS 27.3 +
+  kanata 1.13]:** it is still required (kanata 1.13 checks it before opening a keyboard),
+  but System Settings lists it under a different name: "Accessibility" up to macOS 26,
+  "Device Control and Data Access" on 27.0–27.2, and "System & App Protection Override"
+  from 27.3. From 27.3 the "Accessibility" list takes only assistive apps. User-facing text
+  names the list for the running version (`kanatabar_core::permissions`). From 27.3 the
+  permission can also be limited to chosen apps; `AXIsProcessTrusted` returns true for that
+  too, so the doctor also asks about all apps (`kAXTrustedCheckTargetAllApplications`,
+  looked up at run time) and fails a limited permission. The retry-on-grant watch restarts
+  kanata once under a limited permission, because the doctor's stricter rule must not stop
+  a kanata that can run.
 - **TCC grants bind to kanatad's code identity [HARD, verified]:** updating **KanataBar**
   silently invalidates both grants even though the entries still show enabled — remove (−)
   and re-add (+) is the fix; updating **kanata does not affect them** (a UX win of the

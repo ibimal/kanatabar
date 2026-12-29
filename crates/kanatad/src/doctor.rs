@@ -16,9 +16,11 @@ use kanatabar_core::compat::{self, Table};
 use kanatabar_core::doctor::checks;
 use kanatabar_core::ipc::DoctorCheck;
 use kanatabar_core::kanata::{parse_version, Version};
+use kanatabar_core::permissions::AccessibilityPane;
 use kanatabar_core::state::SupervisorState;
 
 use crate::configmgr::ConfigManager;
+use crate::ffi::tcc::{AccessStatus, AccessibilityAccess};
 use crate::health::driver::{DriverHealth, DriverProbe};
 use crate::health::HealthState;
 use crate::supervisor::SupervisorClient;
@@ -355,20 +357,20 @@ pub fn tcc_status_output() -> String {
     format!(
         "input_monitoring={}\naccessibility={}\n",
         tcc::input_monitoring_access(),
-        tcc::accessibility_trusted()
+        tcc::accessibility_access()
     )
 }
 
 /// Parse [`tcc_status_output`]. `None` on any malformed/missing field —
 /// callers fall back to the in-process read rather than guess.
-fn parse_tcc_status(text: &str) -> Option<(crate::ffi::tcc::AccessStatus, bool)> {
+fn parse_tcc_status(text: &str) -> Option<(AccessStatus, AccessibilityAccess)> {
     let mut im = None;
     let mut ax = None;
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("input_monitoring=") {
             im = v.trim().parse().ok();
         } else if let Some(v) = line.strip_prefix("accessibility=") {
-            ax = v.trim().parse::<bool>().ok();
+            ax = v.trim().parse().ok();
         }
     }
     Some((im?, ax?))
@@ -385,7 +387,7 @@ fn parse_tcc_status(text: &str) -> Option<(crate::ffi::tcc::AccessStatus, bool)>
 /// HW-confirmed live both directions for BOTH permissions (ledger #19,
 /// 2026-07-18). §14 note: the probe is `current_exe()` — the very binary
 /// already running as root, not a user-writable path lookup.
-async fn probe_tcc_status() -> Option<(crate::ffi::tcc::AccessStatus, bool)> {
+async fn probe_tcc_status() -> Option<(AccessStatus, AccessibilityAccess)> {
     let exe = std::env::current_exe().ok()?;
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(2),
@@ -400,14 +402,35 @@ async fn probe_tcc_status() -> Option<(crate::ffi::tcc::AccessStatus, bool)> {
     parse_tcc_status(&String::from_utf8(output.stdout).ok()?)
 }
 
-/// Live answer to "does kanatad hold BOTH grants right now?" via the fresh
-/// probe — the supervisor's retry-on-grant watch uses this while
+/// kanatad's live Accessibility access if Input Monitoring is granted too,
+/// via the fresh probe (`Denied` when either is missing) — the supervisor's
+/// retry-on-grant watch uses this while
 /// `Degraded{InputMonitoringDenied}` (SPEC §6.5). `None` when the probe
 /// fails (the watch keeps waiting rather than guessing; the in-process
 /// fallback would be launch-cached and could never observe the grant).
-pub(crate) async fn tcc_grants_ready() -> Option<bool> {
+pub(crate) async fn tcc_grants() -> Option<AccessibilityAccess> {
     let (im, ax) = probe_tcc_status().await?;
-    Some(im == crate::ffi::tcc::AccessStatus::Granted && ax)
+    Some(match im {
+        AccessStatus::Granted => ax,
+        AccessStatus::Denied | AccessStatus::Unknown => AccessibilityAccess::Denied,
+    })
+}
+
+/// This Mac's macOS version, or `None` if it can't be read. Absolute path: no
+/// `PATH` lookup from a root daemon (§14).
+async fn macos_version() -> Option<Version> {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    parse_version(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// Both permission checks, from one probe run (fresh-child read, in-process
@@ -426,13 +449,13 @@ async fn permission_checks() -> (DoctorCheck, DoctorCheck) {
         // stale across grant/revoke until the daemon restarts.
         None => (
             tcc::input_monitoring_access(),
-            tcc::accessibility_trusted(),
+            tcc::accessibility_access(),
             "in-process read; launch-cached",
         ),
     };
     (
         input_monitoring_check(im, via),
-        accessibility_check(ax, via),
+        accessibility_check(ax, via, AccessibilityPane::for_macos(macos_version().await)),
     )
 }
 
@@ -449,8 +472,7 @@ async fn permission_checks() -> (DoctorCheck, DoctorCheck) {
 /// after the daemon restarts (a process caches its launch-time TCC decision),
 /// so this stays red until then even after the user toggles the pane — which
 /// is correct, since remapping is genuinely broken until the restart.
-fn input_monitoring_check(status: crate::ffi::tcc::AccessStatus, via: &str) -> DoctorCheck {
-    use crate::ffi::tcc::AccessStatus;
+fn input_monitoring_check(status: AccessStatus, via: &str) -> DoctorCheck {
     let hint = format!(
         "grant Input Monitoring to {} in System Settings → Privacy & Security → \
          Input Monitoring — {GRANT_HINT_TAIL}",
@@ -475,28 +497,44 @@ fn input_monitoring_check(status: crate::ffi::tcc::AccessStatus, via: &str) -> D
 }
 
 /// Accessibility grant for kanatad, read from the daemon's **own** trust
-/// state via `AXIsProcessTrusted` (SPEC §9, §11). macOS requires BOTH this and
+/// state via `AXIsProcessTrusted` (SPEC §9, §11), plus the all-apps question
+/// macOS 27.3 added: a permission limited to chosen apps also reads as trusted,
+/// but it does not cover posting input events. macOS requires BOTH this and
 /// Input Monitoring; surfacing them as separate checks lets the wizard guide
 /// each grant independently. HW-confirmed alongside Input Monitoring
 /// (docs/HW-TESTS.md #19): `trusted` passes, not-trusted fails. Same
 /// restart-to-take-effect caveat as [`input_monitoring_check`].
-fn accessibility_check(trusted: bool, via: &str) -> DoctorCheck {
-    let hint = format!(
-        "grant Accessibility to {} in System Settings → Privacy & Security → \
-         Accessibility — {GRANT_HINT_TAIL}",
-        daemon_bin_path()
-    );
-    if trusted {
-        ok(
+fn accessibility_check(
+    access: AccessibilityAccess,
+    via: &str,
+    pane: AccessibilityPane,
+) -> DoctorCheck {
+    match access {
+        AccessibilityAccess::Full => ok(
             checks::ACCESSIBILITY,
             format!("granted (AXIsProcessTrusted, {via})"),
-        )
-    } else {
-        fail(
+        ),
+        AccessibilityAccess::Limited => fail(
+            checks::ACCESSIBILITY,
+            format!("limited — kanatad may control only the apps you chose ({via})"),
+            format!(
+                "in System Settings → Privacy & Security → {}, remove (−) {}, add it again \
+                 (+, Cmd+Shift+G types the path), and pick Override System Protections \
+                 instead of Choose Apps",
+                pane.name(),
+                daemon_bin_path()
+            ),
+        ),
+        AccessibilityAccess::Denied => fail(
             checks::ACCESSIBILITY,
             format!("not granted — kanatad is not a trusted Accessibility client ({via})"),
-            hint,
-        )
+            format!(
+                "grant Accessibility to {} in System Settings → Privacy & Security → {}{} — {GRANT_HINT_TAIL}",
+                daemon_bin_path(),
+                pane.name(),
+                pane.note()
+            ),
+        ),
     }
 }
 
@@ -580,7 +618,38 @@ fn supervisor_check(supervisor: &SupervisorClient) -> DoctorCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ffi::tcc::AccessStatus;
+
+    #[test]
+    fn accessibility_hint_names_the_list_this_macos_uses() {
+        let hint = |access, pane| {
+            let check = accessibility_check(access, "test", pane);
+            assert!(!check.ok);
+            check.fix_hint.expect("a failing check has a hint")
+        };
+        let denied = AccessibilityAccess::Denied;
+        assert!(hint(denied, AccessibilityPane::Accessibility)
+            .contains("Privacy & Security → Accessibility — add it"));
+        let split = hint(denied, AccessibilityPane::ProtectionOverride);
+        assert!(split.contains("Privacy & Security → System & App Protection Override"));
+        assert!(split.contains("pick Override System Protections, not Choose Apps"));
+    }
+
+    #[test]
+    fn a_permission_limited_to_chosen_apps_fails_the_check() {
+        let pane = AccessibilityPane::ProtectionOverride;
+        assert!(accessibility_check(AccessibilityAccess::Full, "test", pane).ok);
+        let limited = accessibility_check(AccessibilityAccess::Limited, "test", pane);
+        assert!(!limited.ok);
+        assert!(limited.detail.starts_with("limited"), "{}", limited.detail);
+        assert!(limited
+            .fix_hint
+            .is_some_and(|h| h.contains("Override System Protections")));
+    }
+
+    #[tokio::test]
+    async fn the_macos_version_is_readable() {
+        assert!(macos_version().await.is_some());
+    }
 
     #[test]
     fn tcc_status_output_round_trips_through_the_parser() {
@@ -588,13 +657,13 @@ mod tests {
         // same shape back. Real grant values vary by context, so pin the
         // format with synthetic lines and round-trip the live output's shape.
         let (im, ax) =
-            parse_tcc_status("input_monitoring=denied\naccessibility=true\n").expect("parses");
+            parse_tcc_status("input_monitoring=denied\naccessibility=full\n").expect("parses");
         assert_eq!(im, AccessStatus::Denied);
-        assert!(ax);
-        let (im, ax) = parse_tcc_status("accessibility=false\ninput_monitoring=granted\n")
+        assert_eq!(ax, AccessibilityAccess::Full);
+        let (im, ax) = parse_tcc_status("accessibility=limited\ninput_monitoring=granted\n")
             .expect("order-independent");
         assert_eq!(im, AccessStatus::Granted);
-        assert!(!ax);
+        assert_eq!(ax, AccessibilityAccess::Limited);
         // The live output (whatever this test context's grants are) parses.
         assert!(parse_tcc_status(&tcc_status_output()).is_some());
     }
@@ -604,9 +673,9 @@ mod tests {
         for bad in [
             "",
             "input_monitoring=granted\n", // missing accessibility
-            "accessibility=true\n",       // missing input monitoring
-            "input_monitoring=yes\naccessibility=true", // unknown value
-            "input_monitoring=granted\naccessibility=1", // non-bool
+            "accessibility=full\n",       // missing input monitoring
+            "input_monitoring=yes\naccessibility=full", // unknown value
+            "input_monitoring=granted\naccessibility=true", // unknown value
             "garbage",
         ] {
             assert!(parse_tcc_status(bad).is_none(), "accepted: {bad:?}");
